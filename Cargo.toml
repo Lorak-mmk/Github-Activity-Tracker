@@ -1,0 +1,24 @@
+[package]
+name = "github-activity-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "5"
+reqwest = { version = "0.12", features = ["json", "gzip", "brotli", "deflate", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "process"] }
+thiserror = "1"
+toml = "0.8"
+tabled = "0.15"
+terminal_size = "0.3"
+csv = "1.4.0"
+futures = "0.3.31"
+humantime = "2.3.0"
+indicatif = "0.18.3"
+tokio-stream = "0.1.18"
+chrono = { version = "0.4.42", features = ["serde"] }
+urlencoding = "2.1.3"
