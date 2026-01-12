@@ -110,7 +110,7 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                     .and_then(|u| u.rsplit('/').next())
                     .and_then(|n| n.parse().ok())
             });
-            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item)
+            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item, cfg.user)
                 .await
                 .unwrap_or_else(|| item.html_url.clone());
 
@@ -165,7 +165,7 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                     .and_then(|u| u.rsplit('/').next())
                     .and_then(|n| n.parse().ok())
             });
-            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item)
+            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item, cfg.user)
                 .await
                 .unwrap_or_else(|| item.html_url.clone());
 
@@ -296,6 +296,7 @@ async fn resolve_comment_html_url(
     gh: &Github,
     cache: &mut HashMap<String, String>,
     item: &CommentItem,
+    user: &str,
 ) -> Option<String> {
     if let Some(url) = item.url.as_ref() {
         if let Some(permalink) = maybe_comment_permalink(url) {
@@ -307,18 +308,33 @@ async fn resolve_comment_html_url(
         return Some(permalink);
     }
 
-    if let Some(cached) = item
+    // Build a cache key that includes the user to avoid returning wrong user's comment
+    let cache_key = item
         .comments_url
         .as_ref()
-        .and_then(|k| cache.get(k).cloned())
-    {
+        .map(|url| format!("{}:{}", url, user));
+
+    if let Some(cached) = cache_key.as_ref().and_then(|k| cache.get(k).cloned()) {
         return Some(cached);
     }
 
     let api_url = item.comments_url.as_ref()?;
-    if let Ok(detail) = gh.get_absolute::<IssueCommentDetail>(api_url).await {
-        cache.insert(api_url.clone(), detail.html_url.clone());
-        return Some(detail.html_url);
+    // Fetch all comments on the issue/PR and find the one by this user
+    if let Ok(comments) = gh.get_absolute::<Vec<IssueCommentDetail>>(api_url).await {
+        for comment in comments {
+            if comment
+                .user
+                .as_ref()
+                .and_then(|u| u.login.as_ref())
+                .map(|login| login.eq_ignore_ascii_case(user))
+                .unwrap_or(false)
+            {
+                if let Some(key) = cache_key {
+                    cache.insert(key, comment.html_url.clone());
+                }
+                return Some(comment.html_url);
+            }
+        }
     }
     None
 }
