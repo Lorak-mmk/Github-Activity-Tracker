@@ -5,7 +5,7 @@ use crate::services::github::graphql_types::{
     CommitContributionsResponse, CommitDetails, PullRequestNode, ReviewNode, ReviewSearchResponse,
 };
 use crate::services::github::search::{CommentItem, IssueCommentDetail, IssueItem, SearchItems};
-use crate::services::github::{Github, post_graphql};
+use crate::services::github::{Github, post_graphql_with_verbosity};
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Utc};
 use std::collections::HashMap;
@@ -215,8 +215,14 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
         let mut cursor: Option<String> = None;
         loop {
             let vars = serde_json::json!({ "user": format!("reviewed-by:{} type:pr", cfg.user), "after": cursor });
-            let data: ReviewSearchResponse =
-                post_graphql(gh.client(), gh.token(), REVIEWS_QUERY, vars).await?;
+            let data: ReviewSearchResponse = post_graphql_with_verbosity(
+                gh.client(),
+                gh.token(),
+                REVIEWS_QUERY,
+                vars,
+                gh.verbose(),
+            )
+            .await?;
             for pr in data.search.nodes.into_iter().flatten() {
                 if let Some(review_nodes) = pr.reviews.as_ref().and_then(|r| r.nodes.as_ref()) {
                     for review in review_nodes.iter().flatten() {
@@ -253,11 +259,12 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
             "to": until.to_rfc3339(),
         });
         let mut have_commit = false;
-        if let Ok(resp) = post_graphql::<CommitContributionsResponse>(
+        if let Ok(resp) = post_graphql_with_verbosity::<CommitContributionsResponse>(
             gh.client(),
             gh.token(),
             COMMIT_CONTRIBUTIONS_QUERY,
             vars,
+            gh.verbose(),
         )
         .await
             && let Some(user) = resp.user

@@ -8,10 +8,15 @@ pub struct Github {
     client: Client,
     token: String,
     pub api_base: String,
+    verbose: bool,
 }
 
 impl Github {
     pub fn new(token: String) -> Result<Self> {
+        Self::with_verbosity(token, false)
+    }
+
+    pub fn with_verbosity(token: String, verbose: bool) -> Result<Self> {
         let mut headers = header::HeaderMap::new();
         headers.insert(
             header::ACCEPT,
@@ -28,7 +33,18 @@ impl Github {
             client,
             token,
             api_base: "https://api.github.com".to_string(),
+            verbose,
         })
+    }
+
+    pub fn verbose(&self) -> bool {
+        self.verbose
+    }
+
+    fn log_request(&self, method: &str, url: &str) {
+        if self.verbose {
+            eprintln!("[API] {} {}", method, url);
+        }
     }
 
     pub fn token(&self) -> &str {
@@ -45,9 +61,10 @@ impl Github {
             self.api_base.trim_end_matches('/'),
             path.trim_start_matches('/')
         );
+        self.log_request("GET", &url);
         let resp = self
             .client
-            .get(url)
+            .get(&url)
             .bearer_auth(&self.token)
             .send()
             .await
@@ -61,9 +78,10 @@ impl Github {
             self.api_base.trim_end_matches('/'),
             path.trim_start_matches('/')
         );
+        self.log_request("GET", &url);
         let resp = self
             .client
-            .get(url)
+            .get(&url)
             .header(header::ACCEPT, accept)
             .bearer_auth(&self.token)
             .send()
@@ -73,6 +91,7 @@ impl Github {
     }
 
     pub async fn get_absolute<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
+        self.log_request("GET", url);
         let resp = self
             .client
             .get(url)

@@ -149,7 +149,8 @@ impl Cli {
     pub async fn execute(&self) -> Result<()> {
         let config = Config::load(self)?;
         let token = resolve_token(config.token.clone()).await?;
-        let gh = Github::new(token.0)?;
+        let verbose = self.verbose > 0;
+        let gh = Github::with_verbosity(token.0, verbose)?;
 
         match self.command.as_ref().unwrap_or(&Commands::Fetch) {
             Commands::Fetch => {

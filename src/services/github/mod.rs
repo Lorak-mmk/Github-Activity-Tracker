@@ -5,5 +5,5 @@ mod rest;
 pub mod search;
 pub mod types;
 
-pub use graphql::post_graphql;
+pub use graphql::{post_graphql, post_graphql_with_verbosity};
 pub use rest::Github;

@@ -3,14 +3,38 @@ use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+const GRAPHQL_URL: &str = "https://api.github.com/graphql";
+
 pub async fn post_graphql<T: DeserializeOwned>(
     client: &Client,
     token: &str,
     query: &str,
     variables: serde_json::Value,
 ) -> Result<T> {
+    post_graphql_with_verbosity(client, token, query, variables, false).await
+}
+
+pub async fn post_graphql_with_verbosity<T: DeserializeOwned>(
+    client: &Client,
+    token: &str,
+    query: &str,
+    variables: serde_json::Value,
+    verbose: bool,
+) -> Result<T> {
+    if verbose {
+        eprintln!("[API] POST {}", GRAPHQL_URL);
+        eprintln!("[API]   variables: {}", variables);
+        // Print a summary of the query (first line or operation name)
+        let query_summary = query
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("(empty query)")
+            .trim();
+        eprintln!("[API]   query: {}", query_summary);
+    }
+
     let resp = client
-        .post("https://api.github.com/graphql")
+        .post(GRAPHQL_URL)
         .bearer_auth(token)
         .json(&json!({ "query": query, "variables": variables }))
         .send()
