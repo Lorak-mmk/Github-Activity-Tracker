@@ -72,23 +72,26 @@ pub struct CommitAuthor {
 }
 
 impl Github {
+    /// Search issues, fetching up to 100 results (single page)
     pub async fn search_issues(&self, query: &str) -> Result<SearchItems<IssueItem>> {
-        let path = format!("search/issues?q={}", query);
+        let path = format!("search/issues?q={}&per_page=100", query);
         self.get(&path).await
     }
 
+    /// Search issue comments, fetching up to 100 results (single page)  
     pub async fn search_issue_comments(&self, query: &str) -> Result<SearchItems<CommentItem>> {
-        let path = format!("search/issues?q={}", query);
+        let path = format!("search/issues?q={}&per_page=100", query);
         self.get(&path).await
     }
 
+    /// Search PR comments, fetching up to 100 results (single page)
     pub async fn search_pr_comments(&self, query: &str) -> Result<SearchItems<CommentItem>> {
-        let path = format!("search/issues?q={}", query);
+        let path = format!("search/issues?q={}&per_page=100", query);
         self.get(&path).await
     }
 
     pub async fn search_commits(&self, query: &str) -> Result<SearchItems<CommitItem>> {
-        let path = format!("search/commits?q={}", query);
+        let path = format!("search/commits?q={}&per_page=100", query);
         self.get_preview(&path, "application/vnd.github.cloak-preview")
             .await
     }

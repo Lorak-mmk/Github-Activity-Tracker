@@ -10,6 +10,13 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Utc};
 use std::collections::HashMap;
 
+/// Resolved comment details including the URL and timestamps
+struct ResolvedComment {
+    html_url: String,
+    created_at: String,
+    updated_at: String,
+}
+
 pub struct FetchConfig<'a> {
     pub user: &'a str,
     pub org: Option<&'a str>,
@@ -22,7 +29,7 @@ pub struct FetchConfig<'a> {
 
 pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Activity>> {
     let mut activities = Vec::new();
-    let mut comment_cache: HashMap<String, String> = HashMap::new();
+    let mut comment_cache: HashMap<String, ResolvedComment> = HashMap::new();
     let include = |t: ActivityType| cfg.types.is_empty() || cfg.types.contains(&t);
 
     // PRs opened
@@ -104,15 +111,18 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                         .and_then(|u| u.split("/repos/").nth(1))
                         .map(|s| s.replace("/issues/", "/"))
                 });
-            let number = parsed.map(|(_, n)| n).or_else(|| {
+            // Use item.number directly if available, otherwise try to parse from URLs
+            let number = item.number.or_else(|| parsed.map(|(_, n)| n)).or_else(|| {
                 item.issue_url
                     .as_ref()
                     .and_then(|u| u.rsplit('/').next())
                     .and_then(|n| n.parse().ok())
             });
-            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item, cfg.user)
-                .await
-                .unwrap_or_else(|| item.html_url.clone());
+            // Skip if no actual comment by this user exists
+            let Some(comment) = resolve_comment(gh, &mut comment_cache, &item, cfg.user).await
+            else {
+                continue;
+            };
 
             let activity = Activity {
                 id: item.id.to_string(),
@@ -124,9 +134,10 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                         .map(|n| format!("Comment on #{}", n))
                         .or(Some("Comment".to_string()))
                 }),
-                url: Some(comment_url),
-                created_at: Some(item.created_at.clone()),
-                updated_at: Some(item.updated_at.clone()),
+                url: Some(comment.html_url),
+                // Use the comment's timestamps, not the issue's
+                created_at: Some(comment.created_at),
+                updated_at: Some(comment.updated_at),
                 extra: Default::default(),
             };
 
@@ -159,15 +170,18 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                         .and_then(|u| u.split("/repos/").nth(1))
                         .map(|s| s.replace("/pulls/", "/"))
                 });
-            let number = parsed.map(|(_, n)| n).or_else(|| {
+            // Use item.number directly if available, otherwise try to parse from URLs
+            let number = item.number.or_else(|| parsed.map(|(_, n)| n)).or_else(|| {
                 item.pull_request_url
                     .as_ref()
                     .and_then(|u| u.rsplit('/').next())
                     .and_then(|n| n.parse().ok())
             });
-            let comment_url = resolve_comment_html_url(gh, &mut comment_cache, &item, cfg.user)
-                .await
-                .unwrap_or_else(|| item.html_url.clone());
+            // Skip if no actual comment by this user exists (e.g., PR appears due to review, not comment)
+            let Some(comment) = resolve_comment(gh, &mut comment_cache, &item, cfg.user).await
+            else {
+                continue;
+            };
 
             let activity = Activity {
                 id: item.id.to_string(),
@@ -179,9 +193,10 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
                         .map(|n| format!("Comment on #{}", n))
                         .or(Some("Comment".to_string()))
                 }),
-                url: Some(comment_url),
-                created_at: Some(item.created_at.clone()),
-                updated_at: Some(item.updated_at.clone()),
+                url: Some(comment.html_url),
+                // Use the comment's timestamps, not the PR's
+                created_at: Some(comment.created_at),
+                updated_at: Some(comment.updated_at),
                 extra: Default::default(),
             };
 
@@ -284,38 +299,26 @@ fn reached_max(activities: &[Activity], max: Option<usize>) -> bool {
     }
 }
 
-fn maybe_comment_permalink(url: &str) -> Option<String> {
-    if url.contains("#issuecomment-") || url.contains("#discussion_r") {
-        Some(url.to_string())
-    } else {
-        None
-    }
-}
-
-async fn resolve_comment_html_url(
+/// Resolves comment details for a user on a given issue/PR.
+/// Returns the comment's html_url and timestamps if found.
+async fn resolve_comment(
     gh: &Github,
-    cache: &mut HashMap<String, String>,
+    cache: &mut HashMap<String, ResolvedComment>,
     item: &CommentItem,
     user: &str,
-) -> Option<String> {
-    if let Some(url) = item.url.as_ref() {
-        if let Some(permalink) = maybe_comment_permalink(url) {
-            return Some(permalink);
-        }
-    }
-
-    if let Some(permalink) = maybe_comment_permalink(&item.html_url) {
-        return Some(permalink);
-    }
-
+) -> Option<ResolvedComment> {
     // Build a cache key that includes the user to avoid returning wrong user's comment
     let cache_key = item
         .comments_url
         .as_ref()
         .map(|url| format!("{}:{}", url, user));
 
-    if let Some(cached) = cache_key.as_ref().and_then(|k| cache.get(k).cloned()) {
-        return Some(cached);
+    if let Some(cached) = cache_key.as_ref().and_then(|k| cache.get(k)) {
+        return Some(ResolvedComment {
+            html_url: cached.html_url.clone(),
+            created_at: cached.created_at.clone(),
+            updated_at: cached.updated_at.clone(),
+        });
     }
 
     let api_url = item.comments_url.as_ref()?;
@@ -329,10 +332,22 @@ async fn resolve_comment_html_url(
                 .map(|login| login.eq_ignore_ascii_case(user))
                 .unwrap_or(false)
             {
+                let resolved = ResolvedComment {
+                    html_url: comment.html_url.clone(),
+                    created_at: comment.created_at.clone(),
+                    updated_at: comment.updated_at.clone(),
+                };
                 if let Some(key) = cache_key {
-                    cache.insert(key, comment.html_url.clone());
+                    cache.insert(
+                        key,
+                        ResolvedComment {
+                            html_url: comment.html_url,
+                            created_at: comment.created_at,
+                            updated_at: comment.updated_at,
+                        },
+                    );
                 }
-                return Some(comment.html_url);
+                return Some(resolved);
             }
         }
     }
