@@ -25,6 +25,7 @@ fn kind_label(kind: &ActivityKind) -> &'static str {
         ActivityKind::IssueOpened => "Issue Opened",
         ActivityKind::IssueComment => "Issue Comment",
         ActivityKind::PROpened => "PR Opened",
+        ActivityKind::PRPushed => "PR Pushed",
         ActivityKind::PRReview => "PR Review",
         ActivityKind::PRComment => "PR Comment",
         ActivityKind::CommitAuthored => "Commit Authored",

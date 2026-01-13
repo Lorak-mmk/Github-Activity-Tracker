@@ -112,6 +112,7 @@ pub enum ActivityType {
     IssueOpened,
     IssueComment,
     PROpened,
+    PRPushed,
     PRReview,
     PRComment,
     CommitAuthored,

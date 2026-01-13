@@ -6,6 +6,7 @@ pub enum ActivityKind {
     IssueOpened,
     IssueComment,
     PROpened,
+    PRPushed,
     PRReview,
     PRComment,
     CommitAuthored,

@@ -295,6 +295,154 @@ pub async fn fetch_activity(gh: &Github, cfg: FetchConfig<'_>) -> Result<Vec<Act
         }
     }
 
+    // PRs pushed to (via Events API) - finds PRs where user pushed commits but didn't author the PR
+    if include(ActivityType::PRPushed) {
+        let events = gh.user_events_paginated(cfg.user, 3).await?;
+
+        // Check if events cover the requested time range and warn if not
+        if let Some(since) = cfg.since
+            && let Some(oldest_event) = events.last()
+            && let Some(oldest_ts) = oldest_event
+                .created_at
+                .as_ref()
+                .and_then(|s| parse_timestamp(s))
+            && oldest_ts > since
+        {
+            eprintln!(
+                "Warning: GitHub Events API only has data from {}. \
+                 PRPushed results for dates before this may be incomplete.",
+                oldest_ts.format("%Y-%m-%d")
+            );
+        }
+
+        // Collect unique repo+branch combinations from PushEvents within date range
+        let mut seen_branches: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        let mut push_events_by_branch: HashMap<(String, String), String> = HashMap::new();
+
+        for event in &events {
+            if event.event_type != "PushEvent" {
+                continue;
+            }
+            let Some(repo) = event.repo.as_ref() else {
+                continue;
+            };
+            let Some(payload) = event.payload.as_ref() else {
+                continue;
+            };
+            let Some(ref_str) = payload.get("ref").and_then(|v| v.as_str()) else {
+                continue;
+            };
+
+            // Check date range using event timestamp
+            if let Some(created_at) = event.created_at.as_ref()
+                && let Some(ts) = parse_timestamp(created_at)
+            {
+                if let Some(since) = cfg.since
+                    && ts < since
+                {
+                    continue;
+                }
+                if let Some(until) = cfg.until
+                    && ts > until
+                {
+                    continue;
+                }
+            }
+
+            // Filter by org/repo if specified
+            let repo_name = &repo.name; // format: "owner/repo"
+            if let Some(filter_org) = cfg.org
+                && !repo_name
+                    .split('/')
+                    .next()
+                    .map(|o| o.eq_ignore_ascii_case(filter_org))
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            if let Some(filter_repo) = cfg.repo
+                && !repo_name.eq_ignore_ascii_case(filter_repo)
+            {
+                continue;
+            }
+
+            // Extract branch name from ref (e.g., "refs/heads/feature" -> "feature")
+            let branch = ref_str
+                .strip_prefix("refs/heads/")
+                .unwrap_or(ref_str)
+                .to_string();
+
+            // Skip pushes to default branches (main/master) - these typically aren't PR-related
+            if branch == "main" || branch == "master" {
+                continue;
+            }
+
+            let key = (repo_name.clone(), branch);
+            if !seen_branches.contains(&key) {
+                seen_branches.insert(key.clone());
+                // Store the event timestamp for the activity
+                if let Some(created_at) = event.created_at.clone() {
+                    push_events_by_branch.insert(key, created_at);
+                }
+            }
+        }
+
+        // For each unique repo+branch, find associated PRs
+        let mut seen_prs: std::collections::HashSet<(String, u64)> =
+            std::collections::HashSet::new();
+
+        for ((repo_name, branch), event_timestamp) in push_events_by_branch {
+            let parts: Vec<&str> = repo_name.split('/').collect();
+            if parts.len() != 2 {
+                continue;
+            }
+            let (owner, repo) = (parts[0], parts[1]);
+
+            // Find PRs for this branch
+            let prs = match gh.list_pulls_for_branch(owner, repo, &branch).await {
+                Ok(prs) => prs,
+                Err(_) => continue, // Skip on error (e.g., repo not accessible)
+            };
+
+            for pr in prs {
+                // Skip if user is the PR author (already covered by PROpened)
+                if pr
+                    .user
+                    .as_ref()
+                    .map(|u| u.login.eq_ignore_ascii_case(cfg.user))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+
+                // Deduplicate by repo+PR number
+                let pr_key = (repo_name.clone(), pr.number);
+                if seen_prs.contains(&pr_key) {
+                    continue;
+                }
+                seen_prs.insert(pr_key);
+
+                let activity = Activity {
+                    id: format!("pr-pushed-{}-{}", repo_name, pr.number),
+                    kind: ActivityKind::PRPushed,
+                    repo: Some(repo_name.clone()),
+                    number: Some(pr.number),
+                    title: Some(pr.title),
+                    url: Some(pr.html_url),
+                    created_at: Some(event_timestamp.clone()),
+                    updated_at: Some(pr.updated_at),
+                    extra: Default::default(),
+                };
+
+                activities.push(activity);
+                if reached_max(&activities, cfg.max_items) {
+                    return Ok(activities);
+                }
+            }
+        }
+    }
+
     Ok(activities)
 }
 
@@ -419,11 +567,22 @@ fn build_issue_query(
     if let Some(repo) = repo {
         q.push_str(&format!("+repo:{}", repo));
     }
-    if let Some(since) = since {
-        q.push_str(&format!("+created:>={}", since.format("%Y-%m-%d")));
-    }
-    if let Some(until) = until {
-        q.push_str(&format!("+created:<={}", until.format("%Y-%m-%d")));
+    // Use range syntax (date1..date2) instead of >= and <= for better results
+    match (since, until) {
+        (Some(since), Some(until)) => {
+            q.push_str(&format!(
+                "+created:{}..{}",
+                since.format("%Y-%m-%d"),
+                until.format("%Y-%m-%d")
+            ));
+        }
+        (Some(since), None) => {
+            q.push_str(&format!("+created:>={}", since.format("%Y-%m-%d")));
+        }
+        (None, Some(until)) => {
+            q.push_str(&format!("+created:<={}", until.format("%Y-%m-%d")));
+        }
+        (None, None) => {}
     }
     q
 }
@@ -449,11 +608,22 @@ fn build_comment_query(
     if let Some(repo) = repo {
         q.push_str(&format!("+repo:{}", repo));
     }
-    if let Some(since) = since {
-        q.push_str(&format!("+updated:>={}", since.format("%Y-%m-%d")));
-    }
-    if let Some(until) = until {
-        q.push_str(&format!("+updated:<={}", until.format("%Y-%m-%d")));
+    // Use range syntax (date1..date2) instead of >= and <= for better results
+    match (since, until) {
+        (Some(since), Some(until)) => {
+            q.push_str(&format!(
+                "+updated:{}..{}",
+                since.format("%Y-%m-%d"),
+                until.format("%Y-%m-%d")
+            ));
+        }
+        (Some(since), None) => {
+            q.push_str(&format!("+updated:>={}", since.format("%Y-%m-%d")));
+        }
+        (None, Some(until)) => {
+            q.push_str(&format!("+updated:<={}", until.format("%Y-%m-%d")));
+        }
+        (None, None) => {}
     }
     q
 }

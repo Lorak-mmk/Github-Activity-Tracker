@@ -118,6 +118,41 @@ impl Github {
         self.get(&path).await
     }
 
+    /// Fetch user events with pagination (up to max_pages, default 3 for 300 events max)
+    pub async fn user_events_paginated(
+        &self,
+        user: &str,
+        max_pages: usize,
+    ) -> Result<Vec<crate::services::github::types::Event>> {
+        let mut all_events = Vec::new();
+        for page in 1..=max_pages {
+            let path = format!("users/{}/events?per_page=100&page={}", user, page);
+            let events: Vec<crate::services::github::types::Event> = self.get(&path).await?;
+            let is_last = events.len() < 100;
+            all_events.extend(events);
+            if is_last {
+                break;
+            }
+        }
+        Ok(all_events)
+    }
+
+    /// List pull requests for a specific branch
+    /// owner: repo owner, repo: repo name, branch: branch name (without refs/heads/)
+    pub async fn list_pulls_for_branch(
+        &self,
+        owner: &str,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Vec<crate::services::github::types::PullRequestItem>> {
+        // head format is owner:branch
+        let path = format!(
+            "repos/{}/{}/pulls?head={}:{}&state=all&per_page=10",
+            owner, repo, owner, branch
+        );
+        self.get(&path).await
+    }
+
     async fn handle_response<T: DeserializeOwned>(resp: Response) -> Result<T> {
         let status = resp.status();
         let bytes = resp.bytes().await.context("reading response body")?;

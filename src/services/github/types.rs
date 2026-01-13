@@ -26,6 +26,7 @@ pub struct Rate {
 
 #[derive(Debug, Deserialize)]
 pub struct Event {
+    pub id: String,
     #[serde(rename = "type")]
     pub event_type: String,
     pub repo: Option<EventRepo>,
@@ -36,4 +37,29 @@ pub struct Event {
 #[derive(Debug, Deserialize)]
 pub struct EventRepo {
     pub name: String,
+}
+
+/// Pull request from the list PRs endpoint
+#[derive(Debug, Deserialize)]
+pub struct PullRequestItem {
+    pub id: u64,
+    pub number: u64,
+    pub title: String,
+    pub html_url: String,
+    pub state: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub user: Option<PullRequestUser>,
+    pub head: Option<PullRequestHead>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullRequestUser {
+    pub login: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullRequestHead {
+    #[serde(rename = "ref")]
+    pub branch_ref: String,
 }
