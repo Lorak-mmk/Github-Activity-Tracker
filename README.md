@@ -1,4 +1,6 @@
-# github-activity-cli (skeleton)
+# github-activity-cli
+
+WARN: This is entirely vibe-coded. I have no idea how sourcer code looks like. Use at your own risk.
 
 Goals:
 - Fetch GitHub activity (PRs/issues/reviews/comments/commits/discussions/stars/forks) for a user, with filters.
